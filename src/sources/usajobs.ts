@@ -1,5 +1,6 @@
 import type { Job } from "./types.js";
-import { fetchWithRetry, fmtSalaryK, parseQualifications } from "../utils.js";
+import { fetchWithRetry, formatSalaryRange, parseQualifications } from "../utils.js";
+import { SourceFetchError, httpFailure } from "./errors.js";
 
 interface USAJobsConfig {
   apiKey: string;
@@ -30,6 +31,7 @@ export async function fetchUSAJobs(
 ): Promise<Job[]> {
   const seen = new Set<string>();
   const jobs: Job[] = [];
+  const failures: string[] = [];
 
   for (const title of jobTitles) {
     const url = new URL("https://data.usajobs.gov/api/search");
@@ -46,27 +48,32 @@ export async function fetchUSAJobs(
         },
       });
     } catch (err) {
-      console.error(`[usajobs] Network error for keyword "${title}":`, err);
+      failures.push(`Network error for "${title}"`);
       continue;
     }
 
     if (!res.ok) {
-      console.error(
-        `[usajobs] HTTP ${res.status} for keyword "${title}"`
-      );
+      failures.push(httpFailure(res.status));
+      await res.body?.cancel();
       continue;
     }
 
-    let data: { SearchResult?: { SearchResultItems?: Array<{ MatchedObjectDescriptor: USAJobsPosition }> } };
+    let data: { SearchResult?: { SearchResultCountAll?: number; SearchResultItems?: Array<{ MatchedObjectDescriptor: USAJobsPosition }> } };
     try {
       data = (await res.json()) as typeof data;
     } catch {
-      console.error(`[usajobs] Failed to parse JSON for keyword "${title}"`);
+      failures.push(`Failed to parse JSON for "${title}"`);
       continue;
     }
 
-    const items =
-      data?.SearchResult?.SearchResultItems ?? [];
+    const items = data?.SearchResult?.SearchResultItems;
+    if (!Array.isArray(items)) {
+      failures.push(`Unexpected response for "${title}"`);
+      continue;
+    }
+    if (data.SearchResult?.SearchResultCountAll === undefined || Number(data.SearchResult.SearchResultCountAll) > items.length) {
+      failures.push(`Results may be capped for "${title}"`);
+    }
 
     for (const item of items) {
       const pos = item.MatchedObjectDescriptor;
@@ -76,12 +83,7 @@ export async function fetchUSAJobs(
       const salaryMin = pos.SalaryMin ? parseSalaryStr(pos.SalaryMin) : undefined;
       const salaryMax = pos.SalaryMax ? parseSalaryStr(pos.SalaryMax) : undefined;
 
-      let salary: string | undefined;
-      if (salaryMin != null && salaryMax != null) {
-        salary = `${fmtSalaryK(salaryMin)}–${fmtSalaryK(salaryMax)}/yr`;
-      } else if (salaryMin != null) {
-        salary = `${fmtSalaryK(salaryMin)}+/yr`;
-      }
+      const salary = formatSalaryRange(salaryMin ?? null, salaryMax ?? null);
 
       const qualText = [
         pos.QualificationSummary,
@@ -105,5 +107,6 @@ export async function fetchUSAJobs(
     }
   }
 
+  if (failures.length) throw new SourceFetchError(`${failures.length} incomplete queries; ${failures[0]}`, jobs);
   return jobs;
 }

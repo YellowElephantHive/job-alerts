@@ -9,3 +9,16 @@ geocode_cache.json
 .claude/
 package-lock.json
 *.txt
+.DS_Store
+.local-backups/
+
+# Local outputs and private working material
+.env
+.env.*
+outputs/
+output/
+library/
+decision-journals/
+public-resume/
+sites/
+tmp/

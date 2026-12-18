@@ -30,6 +30,7 @@ export type CompanyConfig =
       careerSite: string;
       subdomain: string;
       baseUrl?: string;  // overrides constructed URL for myworkdaysite.com etc.
+      searchTexts?: string[]; // optional focused queries for very large boards
     };
 
 export interface Config {
@@ -37,6 +38,8 @@ export interface Config {
   excludeTitleWords?: string[];
   intervalMinutes: number;
   stateRetentionDays: number;
+  maxPostingAgeDays?: number;
+  sendIfNoPostedAt: boolean;
   minSalary?: number;
   maxSalary?: number;
   sendIfNoSalary: boolean;
@@ -54,6 +57,8 @@ interface RawConfig {
   jobTitles: string[];
   intervalMinutes?: number;
   stateRetentionDays?: number;
+  maxPostingAgeDays?: number;
+  sendIfNoPostedAt?: boolean;
   minSalary?: number;
   maxSalary?: number;
   sendIfNoSalary?: boolean;
@@ -115,6 +120,7 @@ export function loadConfig(): Config {
     ...rawConfig,
     intervalMinutes: rawConfig.intervalMinutes ?? 30,
     stateRetentionDays: rawConfig.stateRetentionDays ?? 90,
+    sendIfNoPostedAt: rawConfig.sendIfNoPostedAt ?? true,
     sendIfNoSalary: rawConfig.sendIfNoSalary ?? true,
     sendIfNoLocation: rawConfig.sendIfNoLocation ?? true,
     companies,

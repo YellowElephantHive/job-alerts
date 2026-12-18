@@ -1,19 +1,23 @@
 import cron from "node-cron";
+import fs from "node:fs";
+import path from "node:path";
 import { loadConfig } from "./config.js";
 import type { Config } from "./config.js";
-import { fetchAllJobs } from "./sources/index.js";
+import { fetchAllJobsWithReport } from "./sources/index.js";
+import { snapshotCoverage, noNewMatchesMessage } from "./coverage.js";
 import type { Job } from "./sources/index.js";
 import { enrichWorkdayQualifications } from "./sources/workday.js";
-import { matchesTitle, matchesSalary, matchesLocation } from "./matcher.js";
+import { matchesTitle, matchesSalary, matchesLocation, matchesPostingAge } from "./matcher.js";
 import { loadState, pruneState, saveState } from "./state.js";
 import { sendDigest, buildEmailBody } from "./notifier.js";
-import { appendToHistory, removeFromHistory } from "./history.js";
+import { appendToHistory, syncHistoryActivity } from "./history.js";
 import { loadScores, scoreJob, OllamaUnavailableError } from "./scorer.js";
 
 const onceMode = process.argv.includes("--once");
 const dryRunMode = process.argv.includes("--dry-run");
 const dashboardMode = process.argv.includes("--dashboard");
 const scoreMode = process.argv.includes("--score") || process.env.npm_config_score === "true";
+const validateConfigMode = process.argv.includes("--validate-config");
 
 
 function applyFilters(jobs: Job[], config: Config): Job[] {
@@ -21,7 +25,8 @@ function applyFilters(jobs: Job[], config: Config): Job[] {
     (job) =>
       matchesTitle(job.title, config.jobTitles, config.excludeTitleWords) &&
       matchesSalary(job.salaryMin, job.salaryMax, config.minSalary, config.maxSalary, config.sendIfNoSalary) &&
-      matchesLocation(job.location, config.locations, config.sendIfNoLocation)
+      matchesLocation(job.location, config.locations, config.sendIfNoLocation) &&
+      matchesPostingAge(job.postedAt, config.maxPostingAgeDays, config.sendIfNoPostedAt)
   );
 }
 
@@ -40,7 +45,8 @@ async function runDryRun(): Promise<void> {
   console.log(`[dry-run] Job title filters: ${config.jobTitles.join(", ")}`);
   console.log("[dry-run] Fetching jobs (no email will be sent, no state saved)…\n");
 
-  const allJobs = await fetchAllJobs(config);
+  const report = await fetchAllJobsWithReport(config);
+  const allJobs = report.jobs;
 
   // Group by source+company for display
   const bySource = new Map<string, typeof allJobs>();
@@ -91,24 +97,35 @@ async function runCheck(): Promise<void> {
 async function _runCheck(): Promise<void> {
   const config = loadConfig();
   const { seen: rawSeen, isFirstRun, lastCheckAt, activeKeys: prevActiveKeys } = loadState();
-  const seen = pruneState(rawSeen, config.stateRetentionDays);
+  // Retention applies only to old deduplication keys. Never prune a key that was
+  // active in the previous board snapshot, and never use this state as history.
 
   console.log(
     `[check] Fetching jobs for: ${config.jobTitles.join(", ")} …`
   );
 
-  const allJobs = await fetchAllJobs(config);
+  const report = await fetchAllJobsWithReport(config);
+  const allJobs = report.jobs;
   console.log(`[check] Total jobs fetched: ${allJobs.length}`);
 
-  const activeNow = new Set(allJobs.map((j) => j.stateKey));
+  if (!report.complete && allJobs.length === 0) {
+    console.warn("[check] Incomplete fetch with no usable jobs — history and seen state unchanged; no email sent.");
+    return;
+  }
+  const { activeNow, activeKeys, canMarkInactive } = snapshotCoverage(report, prevActiveKeys);
+  const protectedKeys = new Set([
+    ...prevActiveKeys,
+    ...Object.keys(rawSeen).filter(key => !canMarkInactive(key)),
+  ]);
+  const seen = pruneState(rawSeen, config.stateRetentionDays, protectedKeys);
 
-  // Detect removals (skip if fetch returned nothing — likely a total failure)
-  if (allJobs.length > 0 && prevActiveKeys.length > 0) {
-    const removedKeys = new Set(prevActiveKeys.filter((k) => !activeNow.has(k) && k in seen));
-    if (removedKeys.size > 0) {
-      removeFromHistory(removedKeys);
-      for (const k of removedKeys) delete seen[k];
-      console.log(`[check] Removed ${removedKeys.size} job(s) no longer listed on boards.`);
+  // Preserve history for failed, capped or no-longer-configured sources.
+  {
+    const { markedInactive, reactivated } = syncHistoryActivity(activeNow, Date.now(), canMarkInactive);
+    if (markedInactive > 0 || reactivated > 0) {
+      console.log(
+        `[check] History preserved: ${markedInactive} role(s) marked inactive, ${reactivated} reactivated.`
+      );
     }
   }
 
@@ -119,7 +136,7 @@ async function _runCheck(): Promise<void> {
     for (const job of matches) {
       seen[job.stateKey] = now;
     }
-    saveState(seen, now, [...activeNow]);
+    saveState(seen, now, [...activeKeys]);
     console.log(
       `[check] First run — seeded ${matches.length} matching job(s) as seen. No email sent.`
     );
@@ -134,8 +151,8 @@ async function _runCheck(): Promise<void> {
   console.log(`[check] New matches: ${rawNewMatches.length}`);
 
   if (rawNewMatches.length === 0) {
-    console.log("[check] Nothing new — no email sent.");
-    saveState(seen, lastCheckAt ?? Date.now(), [...activeNow]);
+    console.log(noNewMatchesMessage(report.complete));
+    saveState(seen, lastCheckAt ?? Date.now(), [...activeKeys]);
     return;
   }
 
@@ -151,12 +168,12 @@ async function _runCheck(): Promise<void> {
     return;
   }
 
-  appendToHistory(newMatches, now, config.stateRetentionDays);
+  appendToHistory(newMatches, now);
 
   for (const job of newMatches) {
     seen[job.stateKey] = now;
   }
-  saveState(seen, now, [...activeNow]);
+  saveState(seen, now, [...activeKeys]);
 
   console.log(
     `[check] Marked ${newMatches.length} job(s) as seen. State saved.`
@@ -181,6 +198,14 @@ async function _runCheck(): Promise<void> {
 }
 
 async function main(): Promise<void> {
+  if (validateConfigMode) {
+    const config = loadConfig();
+    console.log(`[validate-config] OK — ${config.companies?.length ?? 0} company source(s), ${config.jobTitles.length} title filter(s).`);
+    if (config.resumePath && !fs.existsSync(path.resolve(process.cwd(), config.resumePath))) {
+      console.warn("[validate-config] WARNING: configured resumePath does not exist.");
+    }
+    return;
+  }
   if (dryRunMode) {
     await runDryRun();
     return;

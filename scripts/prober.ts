@@ -3,6 +3,7 @@ import { fetchLever }      from "../src/sources/lever.js";
 import { fetchAshby }      from "../src/sources/ashby.js";
 import { fetchWorkday }    from "../src/sources/workday.js";
 import type { BoardEntry } from "../src/registry.js";
+import { SourceFetchError } from "../src/sources/errors.js";
 
 export interface ProbeResult {
   ok: boolean;
@@ -12,6 +13,7 @@ export interface ProbeResult {
 }
 
 export async function probeBoard(entry: BoardEntry): Promise<ProbeResult> {
+  try {
   let jobs;
   switch (entry.source) {
     case "greenhouse": jobs = await fetchGreenhouse(entry.slug); break;
@@ -23,4 +25,8 @@ export async function probeBoard(entry: BoardEntry): Promise<ProbeResult> {
   if (jobs.length === 0)
     return { ok: false, count: 0, error: "0 jobs returned (invalid slug, private board, or empty)", samples: [] };
   return { ok: true, count: jobs.length, error: null, samples: jobs.slice(0, 3).map(j => j.title) };
+  } catch (error) {
+    const partial = error instanceof SourceFetchError ? error.partialJobs : [];
+    return { ok: false, count: partial.length, error: error instanceof Error ? error.message : String(error), samples: partial.slice(0, 3).map(j => j.title) };
+  }
 }

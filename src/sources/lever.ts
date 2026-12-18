@@ -1,5 +1,6 @@
 import type { Job } from "./types.js";
-import { fetchWithRetry, fmtSalaryK, parseQualifications } from "../utils.js";
+import { fetchWithRetry, formatSalaryRange, parseQualifications } from "../utils.js";
+import { SourceFetchError, httpFailure } from "./errors.js";
 
 interface LeverPosting {
   id: string;
@@ -26,26 +27,23 @@ export async function fetchLever(slug: string): Promise<Job[]> {
   try {
     res = await fetchWithRetry(url, {});
   } catch (err) {
-    console.error(`[lever:${slug}] Network error:`, err);
-    return [];
+    throw err;
   }
 
   if (!res.ok) {
-    console.error(`[lever:${slug}] HTTP ${res.status}`);
-    return [];
+    await res.body?.cancel();
+    throw new SourceFetchError(httpFailure(res.status));
   }
 
   let data: LeverPosting[];
   try {
     data = (await res.json()) as LeverPosting[];
   } catch {
-    console.error(`[lever:${slug}] Failed to parse JSON`);
-    return [];
+    throw new SourceFetchError("Failed to parse JSON");
   }
 
   if (!Array.isArray(data)) {
-    console.error(`[lever:${slug}] Unexpected response shape`);
-    return [];
+    throw new SourceFetchError("Unexpected response shape");
   }
 
   return data.map((p) => {
@@ -54,14 +52,7 @@ export async function fetchLever(slug: string): Promise<Job[]> {
     const salaryMin = sr?.min != null ? toAnnual(sr.min, interval) : undefined;
     const salaryMax = sr?.max != null ? toAnnual(sr.max, interval) : undefined;
 
-    let salary: string | undefined;
-    if (salaryMin != null && salaryMax != null) {
-      salary = `${fmtSalaryK(salaryMin)}–${fmtSalaryK(salaryMax)}/yr`;
-    } else if (salaryMin != null) {
-      salary = `${fmtSalaryK(salaryMin)}+/yr`;
-    } else if (salaryMax != null) {
-      salary = `up to ${fmtSalaryK(salaryMax)}/yr`;
-    }
+    const salary = formatSalaryRange(salaryMin ?? null, salaryMax ?? null);
 
     return {
       id: p.id,

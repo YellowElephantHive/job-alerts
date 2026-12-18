@@ -1,4 +1,5 @@
 import type { Job } from "./types.js";
+import { SourceFetchError, httpFailure } from "./errors.js";
 import { fetchWithRetry, parseQualifications } from "../utils.js";
 
 interface AshbyCompensationComponent {
@@ -33,22 +34,21 @@ export async function fetchAshby(slug: string): Promise<Job[]> {
       headers: { "Content-Type": "application/json" },
     });
   } catch (err) {
-    console.error(`[ashby:${slug}] Network error:`, err);
-    return [];
+    throw err;
   }
 
   if (!res.ok) {
-    console.error(`[ashby:${slug}] HTTP ${res.status}`);
-    return [];
+    await res.body?.cancel();
+    throw new SourceFetchError(httpFailure(res.status));
   }
 
   let data: { jobs?: AshbyJob[] };
   try {
     data = (await res.json()) as typeof data;
   } catch {
-    console.error(`[ashby:${slug}] Failed to parse JSON`);
-    return [];
+    throw new SourceFetchError("Failed to parse JSON");
   }
+  if (!data || !Array.isArray(data.jobs)) throw new SourceFetchError("Unexpected listing response shape");
 
   return (data.jobs ?? [])
     .filter((j) => j.isListed)

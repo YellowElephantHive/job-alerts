@@ -4,6 +4,16 @@ A self-hosted job alert tool that polls company ATS boards and emails you a dige
 
 **Supported sources:** Greenhouse, Lever, Ashby, Workday, USAJobs, Hacker News
 
+## About this fork
+
+JobEval extends [SirFuzzyWalls/job-alerts](https://github.com/SirFuzzyWalls/job-alerts), which provides ATS polling, email alerts, and the dashboard. This fork keeps the upstream AGPL-3.0 license and adds:
+
+- **Outage-aware listing history.** Preserve missing listings as active until their board returns a complete snapshot. Mark confirmed removals inactive without deleting their history, and reactivate entries if they return.
+- **Partial-run handling.** Keep alerts from healthy sources running while distinguishing complete, partial, and failed source scans. Preserve deduplication keys when a board cannot be fully checked.
+- **Offline tests.** Run `npm test` to exercise listing state transitions and partial-outage behavior without sending real email. The separate portfolio-ranking module has unit tests but is not connected to the notification pipeline.
+
+Some adapter improvements were selectively incorporated from upstream `develop`.
+
 **Local Dashboard Previews:**
 
 ![Dashboard list view](assets/dashboard.png)
@@ -22,7 +32,7 @@ A self-hosted job alert tool that polls company ATS boards and emails you a dige
 ## Setup
 
 ```bash
-git clone https://github.com/SirFuzzyWalls/job-alerts.git
+git clone https://github.com/YellowElephantHive/job-alerts.git
 cd job-alerts
 npm install
 cp config.example.json config.json
@@ -35,7 +45,7 @@ Open `config.json` and fill in your settings:
 | `jobTitles` | List of title strings to match against (case-insensitive substring) |
 | `excludeTitleWords` | Optional — reject jobs whose title contains any of these words/phrases (case-insensitive). Useful for filtering out seniority levels like `"Principal"`, `"Staff"`, or `"Lead"` when searching for individual-contributor roles. |
 | `intervalMinutes` | How often to poll in scheduled mode (default: 30) |
-| `stateRetentionDays` | How many days to remember seen jobs before pruning them (default: 90) |
+| `stateRetentionDays` | How many days to retain inactive deduplication keys (default: 90). This never deletes job history, and active keys are protected. |
 | `minSalary` | Optional — exclude jobs whose listed salary is entirely below this annual amount |
 | `maxSalary` | Optional — exclude jobs whose listed salary is entirely above this annual amount |
 | `sendIfNoSalary` | Whether to include jobs with no salary data when a salary filter is set (default: true) |
@@ -198,7 +208,11 @@ Set a custom port with the `PORT` environment variable:
 PORT=8080 npm run dashboard
 ```
 
-> `job_history.json` is created automatically and is excluded from version control. It is **not** populated by `npm run dry-run` — only real check runs that successfully send an email write to it. Jobs that disappear from their source boards are also removed from this file automatically (see [How it works](#how-it-works)).
+> `job_history.json` is created automatically and is excluded from version control. It is **not** populated by `npm run dry-run` — only real check runs that successfully send an email write to it. History is non-destructive: jobs that disappear from source boards are marked inactive with timestamps instead of being deleted, and a later reappearance reactivates the same record.
+
+### Retention and application-portfolio policy
+
+Filtering controls notifications, not historical deletion. Low-priority, closed, rejected, or expired roles remain available for audit and later review. For spreadsheet application planning, keep the raw fit score separate from a diversified portfolio rank. The default Top 10 targets at least seven company families and three role families, with at most two roles per company when the eligible pool allows it. See [`JOB_SELECTION_POLICY.md`](JOB_SELECTION_POLICY.md) for the complete rules and relaxation order.
 
 ### AI match scoring
 
@@ -353,4 +367,4 @@ Exits with code 1 if any board fails, making it usable as a pre/post regression 
 4. New matches are emailed as a digest, sorted by posting date (most recent first). Each job shows how long ago it was posted (minute-level precision for same-day postings) and salary when available.
 5. Previously seen jobs are tracked in `seen_jobs.json` (created automatically, do not commit). Entries older than `stateRetentionDays` (default 90) are pruned on each run to keep the file bounded. If an email send fails, state is not updated so jobs are retried next run.
 6. After a successful email send, full job objects (title, company, salary, URL, etc.) are appended to `job_history.json` with the time the alert was sent. The local dashboard reads this file. Neither file should be committed — both are in `.gitignore`.
-7. **Stale listing removal:** after each fetch, the set of currently live job keys is compared against the previous run's set. Any job that was previously on the boards but is no longer returned is removed from `job_history.json` and from `seen_jobs.json`, keeping the dashboard current. If the posting ever reappears, you'll be notified again. Two guards prevent false removals: removal is skipped entirely on the first run, and skipped if the fetch returns zero jobs (indicating a network failure rather than boards going empty).
+7. **Listing lifecycle:** A missing listing is marked inactive only if its source was fully checked. Failed or partial sources cannot establish that a listing is closed; their prior active records and deduplication keys are preserved. Inactive records remain in history and can be reactivated if the listing reappears.

@@ -68,17 +68,49 @@ export function matchesLocation(
 }
 
 /**
+ * Keep a listing only when its reported posting age is inside the configured
+ * window. ISO timestamps and Workday's relative labels are both supported.
+ * Unknown or missing dates follow sendIfNoPostedAt so sources that do not
+ * expose a reliable date are not silently discarded.
+ */
+export function matchesPostingAge(
+  postedAt: string | undefined,
+  maxAgeDays: number | undefined,
+  sendIfNoPostedAt: boolean,
+  now: Date = new Date(),
+): boolean {
+  if (maxAgeDays === undefined) return true;
+  if (!postedAt?.trim()) return sendIfNoPostedAt;
+
+  const label = postedAt.trim().toLowerCase();
+  if (/^posted\s+(today|\d+\s+(?:minute|minutes|hour|hours)\s+ago)$/.test(label)) return true;
+  if (label === "posted yesterday") return maxAgeDays >= 1;
+
+  const relativeDays = label.match(/^posted\s+(\d+)(\+?)\s+days?\s+ago$/);
+  if (relativeDays) {
+    const days = Number(relativeDays[1]);
+    if (relativeDays[2] === "+") return days < maxAgeDays;
+    return days <= maxAgeDays;
+  }
+
+  const parsed = Date.parse(postedAt);
+  if (!Number.isFinite(parsed)) return sendIfNoPostedAt;
+  const ageMs = now.getTime() - parsed;
+  if (ageMs < 0) return true;
+  return ageMs <= maxAgeDays * 86_400_000;
+}
+
+/**
  * Returns true if jobTitle matches any of the target keywords.
  *
- * Matching rules (both case-insensitive):
- *   - jobTitle contains the target keyword, OR
- *   - target keyword contains the job title
+ * Matching rule (case-insensitive): the job title must contain the complete
+ * target phrase. This deliberately avoids matching generic titles such as
+ * "Systems Engineer" merely because a target is "Manufacturing Systems Engineer".
  *
  * Examples with target "Software Engineer":
  *   "Senior Software Engineer"   → true  (title contains keyword)
- *   "Software Engineering Lead"  → true  (title contains keyword)
  *   "Software Engineer II"       → true  (title contains keyword)
- *   "Engineer"                   → true  (keyword contains title)
+ *   "Engineer"                   → false (too broad)
  *   "Product Manager"            → false
  */
 export function matchesTitle(jobTitle: string, targets: string[], excludeWords?: string[]): boolean {
@@ -92,10 +124,7 @@ export function matchesTitle(jobTitle: string, targets: string[], excludeWords?:
 
   for (const target of targets) {
     const normalizedTarget = target.toLowerCase();
-    if (
-      normalizedJob.includes(normalizedTarget) ||
-      normalizedTarget.includes(normalizedJob)
-    ) {
+    if (normalizedJob.includes(normalizedTarget)) {
       return true;
     }
   }

@@ -214,6 +214,7 @@ const HTML = `<!DOCTYPE html>
     padding: 0.2rem 0.6rem; font-size: 0.7rem; font-weight: 600;
     color: #fff; white-space: nowrap; flex-shrink: 0;
   }
+  .inactive-badge { background: #6e7681; }
   .card-company { font-size: 0.9rem; color: var(--muted); font-weight: 500; }
   .card-meta { display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; font-size: 0.8rem; color: var(--muted); }
   .meta-item { display: flex; align-items: center; gap: 0.25rem; }
@@ -503,12 +504,17 @@ function renderCard(job) {
   const posted = relativePostedAt(job.postedAt)
     ? \`<span class="meta-item">&#128337; \${esc(relativePostedAt(job.postedAt))}</span>\` : "";
   const alerted = job.sentAt ? relativeTime(job.sentAt) : null;
+  const listingStatus = job.active === false
+    ? '<span class="badge inactive-badge">Inactive</span>' : "";
 
   return \`
     <div class="card">
       <div class="card-header">
         <div class="card-title">\${esc(job.title)}</div>
-        <span class="badge" style="background:\${badgeColor(job.source)}">\${esc(job.source)}</span>
+        <div style="display:flex;gap:0.35rem">
+          \${listingStatus}
+          <span class="badge" style="background:\${badgeColor(job.source)}">\${esc(job.source)}</span>
+        </div>
       </div>
       <div class="card-company">\${esc(job.company)}</div>
       <div class="card-meta">\${salary}\${qualifications}\${location}\${posted}</div>

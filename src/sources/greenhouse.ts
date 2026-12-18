@@ -1,4 +1,5 @@
 import type { Job } from "./types.js";
+import { SourceFetchError, httpFailure } from "./errors.js";
 import { parseSalaryText, parseQualifications, fetchWithRetry } from "../utils.js";
 
 interface GreenhouseJob {
@@ -17,22 +18,21 @@ export async function fetchGreenhouse(slug: string): Promise<Job[]> {
   try {
     res = await fetchWithRetry(url, {});
   } catch (err) {
-    console.error(`[greenhouse:${slug}] Network error:`, err);
-    return [];
+    throw err;
   }
 
   if (!res.ok) {
-    console.error(`[greenhouse:${slug}] HTTP ${res.status}`);
-    return [];
+    await res.body?.cancel();
+    throw new SourceFetchError(httpFailure(res.status));
   }
 
   let data: { jobs?: GreenhouseJob[] };
   try {
     data = (await res.json()) as typeof data;
   } catch {
-    console.error(`[greenhouse:${slug}] Failed to parse JSON`);
-    return [];
+    throw new SourceFetchError("Failed to parse JSON");
   }
+  if (!data || !Array.isArray(data.jobs)) throw new SourceFetchError("Unexpected listing response shape");
 
   return (data.jobs ?? []).map((j) => {
     const { salary, salaryMin, salaryMax } = j.content

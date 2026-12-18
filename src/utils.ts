@@ -13,6 +13,25 @@ export function fmtSalaryK(n: number): string {
   return `$${Math.round(n / 1000)}K`;
 }
 
+// Selected upstream develop helpers, retaining support for upper-bound-only pay.
+export function formatSalaryRange(min: number | null, max: number | null): string | undefined {
+  if (min != null && max != null) return `${fmtSalaryK(min)}–${fmtSalaryK(max)}/yr`;
+  if (min != null) return `${fmtSalaryK(min)}+/yr`;
+  if (max != null) return `up to ${fmtSalaryK(max)}/yr`;
+  return undefined;
+}
+
+export function decodeHtmlEntities(str: string): string {
+  const named: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
+  return str.replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos|nbsp);/gi, (original, entity: string) => {
+    if (!entity.startsWith("#")) return named[entity.toLowerCase()] ?? original;
+    const hex = /^#x/i.test(entity);
+    const code = parseInt(entity.slice(hex ? 2 : 1), hex ? 16 : 10);
+    return code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff)
+      ? String.fromCodePoint(code) : original;
+  });
+}
+
 /**
  * Scans free-form text (HTML ok) for a salary range like "$120,000–$160,000"
  * or "$120K–$160K". Returns undefined fields if no plausible annual salary found.
@@ -135,8 +154,11 @@ export async function fetchWithRetry(
       await new Promise((resolve) => setTimeout(resolve, delay));
     }
     try {
-      const res = await fetch(url, options);
-      if (res.status === 429 && attempt < maxRetries) continue;
+      const res = await fetch(url, { ...options, signal: options.signal ?? AbortSignal.timeout(20_000) });
+      if (res.status === 429 && attempt < maxRetries) {
+        await res.body?.cancel();
+        continue;
+      }
       return res;
     } catch (err) {
       if (attempt === maxRetries) throw err;

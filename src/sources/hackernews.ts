@@ -1,5 +1,6 @@
 import type { Job } from "./types.js";
-import { parseQualifications } from "../utils.js";
+import { fetchWithRetry, parseQualifications } from "../utils.js";
+import { SourceFetchError, httpFailure } from "./errors.js";
 
 const JOB_STORIES_URL = "https://hacker-news.firebaseio.com/v0/jobstories.json";
 const ITEM_URL = (id: number) =>
@@ -41,7 +42,7 @@ function extractLocation(title: string, text?: string): string | undefined {
 
 async function fetchItem(id: number): Promise<HNItem | null> {
   try {
-    const res = await fetch(ITEM_URL(id));
+    const res = await fetchWithRetry(ITEM_URL(id), {}, { maxRetries: 1 });
     if (!res.ok) return null;
     return (await res.json()) as HNItem;
   } catch {
@@ -52,24 +53,26 @@ async function fetchItem(id: number): Promise<HNItem | null> {
 export async function fetchHackerNews(): Promise<Job[]> {
   let ids: number[];
   try {
-    const res = await fetch(JOB_STORIES_URL);
+    const res = await fetchWithRetry(JOB_STORIES_URL, {});
     if (!res.ok) {
-      console.error(`[hackernews] HTTP ${res.status} fetching job stories`);
-      return [];
+      await res.body?.cancel();
+      throw new SourceFetchError(httpFailure(res.status));
     }
     ids = (await res.json()) as number[];
   } catch (err) {
-    console.error("[hackernews] Failed to fetch job story IDs:", err);
-    return [];
+    throw err;
   }
+  if (!Array.isArray(ids)) throw new SourceFetchError("Unexpected job story IDs response");
 
   // Batch-fetch items 20 at a time to avoid flooding the API
   const items: HNItem[] = [];
+  let failedItems = 0;
   for (let i = 0; i < ids.length; i += 20) {
     const batch = ids.slice(i, i + 20);
     const results = await Promise.all(batch.map(fetchItem));
     for (const item of results) {
       if (item) items.push(item);
+      else failedItems += 1;
     }
   }
 
@@ -92,5 +95,6 @@ export async function fetchHackerNews(): Promise<Job[]> {
     });
   }
 
+  if (failedItems) throw new SourceFetchError(`${failedItems} job stories unavailable`, jobs);
   return jobs;
 }

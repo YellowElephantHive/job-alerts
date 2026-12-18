@@ -88,5 +88,14 @@
   {"id":"pnc","name":"Pnc","source":"workday","company":"pnc","subdomain":"wd5","careerSite":"External"},
   {"id":"capitalone","name":"Capitalone","source":"workday","company":"capitalone","subdomain":"wd12","careerSite":"Capital_One"},
   {"id":"usbank","name":"Usbank","source":"workday","company":"usbank","subdomain":"wd1","careerSite":"US_Bank_Careers"},
-  {"id":"bankofamerica","name":"BankOfAmerica","source":"workday","company":"ghr","subdomain":"wd1","careerSite":"Lateral-US"}
+  {"id":"bankofamerica","name":"BankOfAmerica","source":"workday","company":"ghr","subdomain":"wd1","careerSite":"Lateral-US"},
+  {"id":"amgen","name":"Amgen","source":"workday","company":"amgen","subdomain":"wd1","careerSite":"Careers","searchTexts":["manufacturing system","MES","manufacturing software","automation engineer","industrial system"]},
+  {"id":"jabil","name":"Jabil","source":"workday","company":"jabil","subdomain":"wd5","careerSite":"Jabil_Careers","searchTexts":["manufacturing system","MES","manufacturing software","automation engineer","industrial system"]},
+  {"id":"medtronic","name":"Medtronic","source":"workday","company":"medtronic","subdomain":"wd1","careerSite":"MedtronicCareers","searchTexts":["manufacturing system","MES","manufacturing software","automation engineer","industrial system"]},
+  {"id":"1password","name":"1Password","source":"ashby","slug":"1password"},
+  {"id":"impiricus","name":"Impiricus","source":"greenhouse","slug":"impiricus"},
+  {"id":"togetherai","name":"Together AI","source":"greenhouse","slug":"togetherai"},
+  {"id":"fartherfinance","name":"Farther Finance","source":"greenhouse","slug":"fartherfinance"},
+  {"id":"parafin","name":"Parafin","source":"ashby","slug":"parafin"},
+  {"id":"horizon3ai","name":"Horizon3.ai","source":"ashby","slug":"horizon3ai"}
 ]

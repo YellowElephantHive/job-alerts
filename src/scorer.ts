@@ -1,7 +1,7 @@
 import fs from "fs";
 import path from "path";
 import { writeFileAtomic } from "./utils.js";
-import type { JobRecord } from "./history.js";
+import type { Job } from "./sources/types.js";
 
 const SCORES_FILE = path.join(process.cwd(), "match_scores.json");
 
@@ -70,7 +70,7 @@ async function fetchJobDescription(url: string): Promise<string | null> {
 }
 
 export async function scoreJob(
-  job: JobRecord,
+  job: Job,
   resumePath: string,
   ollamaModel = "llama3"
 ): Promise<ScoreEntry> {
@@ -137,9 +137,11 @@ Rewrite 3: <improved bullet point>`;
         stream: false,
         options: { temperature: 0.1 },
       }),
+      signal: AbortSignal.timeout(60_000),
     });
   } catch (err: unknown) {
-    const code = (err as NodeJS.ErrnoException).code;
+    const code = (err as NodeJS.ErrnoException).code
+      ?? ((err as { cause?: NodeJS.ErrnoException }).cause)?.code;
     if (code === "ECONNREFUSED" || code === "ENOTFOUND") {
       throw new OllamaUnavailableError();
     }

@@ -25,11 +25,11 @@ export function loadState(): { seen: SeenJobs; isFirstRun: boolean; lastCheckAt:
   }
 }
 
-export function pruneState(seen: SeenJobs, retentionDays: number): SeenJobs {
+export function pruneState(seen: SeenJobs, retentionDays: number, protectedKeys: Set<string> = new Set()): SeenJobs {
   const cutoff = Date.now() - retentionDays * 86_400_000;
   const pruned: SeenJobs = {};
   for (const [key, ts] of Object.entries(seen)) {
-    if (ts > cutoff) pruned[key] = ts;
+    if (ts > cutoff || protectedKeys.has(key)) pruned[key] = ts;
   }
   return pruned;
 }

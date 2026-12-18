@@ -1,4 +1,5 @@
 import type { Job } from "./types.js";
+import { SourceFetchError, httpFailure } from "./errors.js";
 import { fetchWithRetry, parseSalaryText, parseQualifications, allSettledConcurrent } from "../utils.js";
 
 interface WorkdayCompanyConfig {
@@ -6,6 +7,7 @@ interface WorkdayCompanyConfig {
   careerSite: string;
   subdomain: string;
   baseUrl?: string;
+  searchTexts?: string[];
 }
 
 interface WorkdayJobPosting {
@@ -24,51 +26,69 @@ export async function fetchWorkday(cfg: WorkdayCompanyConfig): Promise<Job[]> {
 
   const PAGE_SIZE = 20;
   const MAX_PAGES = 10;
-  let offset = 0;
-  let total = 0;
   const allPostings: WorkdayJobPosting[] = [];
+  const searchTexts = cfg.searchTexts?.length ? cfg.searchTexts : [""];
+  let failure: string | undefined;
+  let truncated = false;
 
-  do {
-    let res: Response;
-    try {
-      res = await fetchWithRetry(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ limit: PAGE_SIZE, offset, searchText: "" }),
-      });
-    } catch (err) {
-      console.error(`[workday:${company}] Network error:`, err);
-      break;
-    }
+  queries: for (const searchText of searchTexts) {
+    let offset = 0;
+    let total = 0;
+    do {
+      let res: Response;
+      try {
+        res = await fetchWithRetry(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ limit: PAGE_SIZE, offset, searchText }),
+        });
+      } catch (err) {
+        failure = `Network error: ${err instanceof Error ? err.message : String(err)}`;
+        break queries;
+      }
 
-    if (!res.ok) {
-      console.error(`[workday:${company}] HTTP ${res.status}`);
-      break;
-    }
+      if (!res.ok) {
+        failure = httpFailure(res.status);
+        await res.body?.cancel();
+        break queries;
+      }
 
-    const contentType = res.headers.get("content-type") ?? "";
-    if (!contentType.includes("application/json")) {
-      const snippet = (await res.text()).slice(0, 120).replace(/\s+/g, " ").trim();
-      console.error(
-        `[workday:${company}] Expected JSON but got "${contentType}" — body: ${snippet}`
-      );
-      break;
-    }
+      const contentType = res.headers.get("content-type") ?? "";
+      if (!contentType.includes("application/json")) {
+        failure = `Expected JSON but got "${contentType}"`;
+        await res.body?.cancel();
+        break queries;
+      }
 
-    let data: { total?: number; jobPostings?: WorkdayJobPosting[] };
-    try {
-      data = (await res.json()) as typeof data;
-    } catch {
-      console.error(`[workday:${company}] Failed to parse JSON`);
-      break;
-    }
+      let data: { total?: number; jobPostings?: WorkdayJobPosting[] };
+      try {
+        data = (await res.json()) as typeof data;
+      } catch {
+        failure = "Failed to parse JSON";
+        break queries;
+      }
 
-    allPostings.push(...(data.jobPostings ?? []));
-    total = data.total ?? 0;
-    offset += PAGE_SIZE;
-  } while (offset < total && offset < PAGE_SIZE * MAX_PAGES);
+      if (!data || !Array.isArray(data.jobPostings) || typeof data.total !== "number" || !Number.isFinite(data.total) || data.total < 0) {
+        failure = "Unexpected listing response shape";
+        break queries;
+      }
+      allPostings.push(...data.jobPostings);
+      total = data.total;
+      if (data.jobPostings.length === 0 && offset < total) {
+        failure = "Empty page before reported total was reached";
+        break queries;
+      }
+      offset += PAGE_SIZE;
+    } while (offset < total && offset < PAGE_SIZE * MAX_PAGES);
+    if (offset < total) truncated = true;
+  }
 
-  return allPostings.map((p, i) => {
+  const uniquePostings = [...new Map(allPostings.map((posting) => [
+    posting.externalPath ?? `${posting.title}|${posting.locationsText ?? ""}`,
+    posting,
+  ])).values()];
+
+  const jobs: Job[] = uniquePostings.map((p, i) => {
     // Workday doesn't return a stable ID in the listing — use the path segment
     const rawPath = p.externalPath ?? "";
     const id = rawPath.split("/").pop() ?? String(i);
@@ -96,6 +116,13 @@ export async function fetchWorkday(cfg: WorkdayCompanyConfig): Promise<Job[]> {
       qualifications,
     };
   });
+  if (failure) {
+    throw new SourceFetchError(`${failure}; remaining queries for this board skipped`, jobs);
+  }
+  if (truncated) {
+    throw new SourceFetchError("Pagination capped at 200 results per query; coverage incomplete", jobs);
+  }
+  return jobs;
 }
 
 async function fetchJobPageDescription(url: string): Promise<string | undefined> {
